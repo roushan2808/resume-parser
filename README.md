@@ -40,6 +40,17 @@ Open the local URL displayed by Streamlit and upload a sample resume.
 | app.py | Streamlit interface |
 | parser.py | Document extraction, NLP and data export |
 | requirements.txt | Dependencies |
+| main.py | Command-line interface |
+| tests/test_parser.py | Regression tests |
+
+## Command-line usage and testing
+
+```bash
+python main.py path/to/resume.pdf
+python -m unittest discover -s tests -v
+```
+
+The regression suite covers phone extraction, duplicate emails, skill normalization and section detection. The web interface includes tabs, field counters and on-demand JSON/CSV downloads; uploaded files are cleaned up automatically.
 
 ## Limitations and privacy
 
