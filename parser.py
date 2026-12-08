@@ -11,8 +11,8 @@ from spacy.matcher import PhraseMatcher
 # load spaCy
 try:
     nlp = spacy.load("en_core_web_sm")
-except:
-    raise SystemExit("Run: python -m spacy download en_core_web_sm")
+except OSError as exc:
+    raise RuntimeError("Run: python -m spacy download en_core_web_sm") from exc
 
 # Simple skills database (extend this or import from CSV)
 SKILLS_DB = [
@@ -50,7 +50,7 @@ def extract_text(path):
     ext = os.path.splitext(path)[1].lower()
     if ext == ".pdf":
         return extract_text_from_pdf(path)
-    elif ext in [".docx", ".doc"]:
+    elif ext == ".docx":
         return extract_text_from_docx(path)
     else:
         raise ValueError("Unsupported file format: " + ext)
@@ -64,24 +64,18 @@ def clean_text(text):
 
 
 def extract_emails(text):
-    return re.findall(r'[\w\.-]+@[\w\.-]+\.\w+', text)
+    return list(dict.fromkeys(re.findall(r'[\w\.+-]+@[\w\.-]+\.\w+', text)))
 
 
 def extract_phone_numbers(text):
-    # rough phone capture then filter for digits length >= 10
-    def extract_phone_numbers(text):
-    # match numbers with optional +, spaces, -, (), and at least 10 digits total
-        raw = re.findall(r'\+?\d[\d\-\s\(\)]{7,}\d', text)
-        phones = []
-        for p in raw:
-            digits = re.sub(r'\D', '', p)
-            # must be between 10 and 15 digits (international formats), not just 4-digit years
-            if 10 <= len(digits) <= 15:
-                # exclude years like 19xx, 20xx
-                if not re.match(r'^(19|20)\d{2}$', digits):
-                    phones.append(p.strip())
-        return list(dict.fromkeys(phones))
-
+    """Extract unique phone numbers without combining separate lines."""
+    phones = {}
+    for match in re.finditer(r'(?<!\w)\+?\d[\d ()-]{7,}\d(?!\w)', text):
+        value = match.group().strip()
+        digits = re.sub(r'\D', '', value)
+        if 10 <= len(digits) <= 15:
+            phones.setdefault(digits, value)
+    return list(phones.values())
 
 
 def extract_name(text):
@@ -99,17 +93,8 @@ def extract_name(text):
 
 
 def extract_skills(text):
-    doc = nlp(text)
-    matches = matcher(doc)
-    skills = set()
-    for match_id, start, end in matches:
-        skills.add(doc[start:end].text)
-    # also try simple keyword search for items from SKILLS_DB not matched as phrases
-    text_lower = text.lower()
-    for skill in SKILLS_DB:
-        if skill.lower() in text_lower:
-            skills.add(skill)
-    return sorted(skills)
+    doc = nlp.make_doc(text)
+    return sorted({doc[start:end].text.lower() for _, start, end in matcher(doc)})
 
 
 EDU_KEYWORDS = [
@@ -128,37 +113,32 @@ def extract_education(text):
 
 
 def extract_sections(text):
-    """
-    Find common sections like Experience, Projects, Education, Skills
-    by scanning lines for section headings and capturing subsequent lines.
-    """
-    lines = [l.strip() for l in text.splitlines() if l.strip() != ""]
-    headings = ['experience', 'work experience', 'projects', 'internship', 'education', 'skills', 'certifications']
+    """Capture content beneath exact, recognized section headings."""
+    headings = {
+        "experience", "work experience", "professional experience", "projects",
+        "internship", "internships", "education", "skills", "technical skills",
+        "certifications"
+    }
     sections = {}
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        lower = line.lower()
-        matched = None
-        for h in headings:
-            if h in lower and len(line.split()) <= 6:  # likely a heading
-                matched = h
-                break
-        if matched:
-            content = []
-            i += 1
-            while i < len(lines) and not any(h in lines[i].lower() for h in headings):
-                content.append(lines[i])
-                i += 1
-            sections[matched] = "\n".join(content).strip()
-        else:
-            i += 1
-    return sections
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        heading = line.rstrip(":").strip().lower()
+        if heading in headings:
+            current = heading
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return {heading: "\n".join(lines) for heading, lines in sections.items()}
 
 
 def parse_resume(path):
     raw = extract_text(path)
     text = clean_text(raw)
+    if not text:
+        raise ValueError("No readable text found. Scanned PDFs require OCR.")
     parsed = {}
     parsed['raw_text'] = text
     parsed['name'] = extract_name(text)
